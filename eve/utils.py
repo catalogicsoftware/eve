@@ -400,6 +400,99 @@ def debug_error_message(msg):
     return None
 
 
+def is_system_user_request(resource_def):
+    """Whether the current request may see `system_user_only_visible_fields`.
+    The auth class decides when it has `is_system_user_request`."""
+    auth = resource_def["authentication"]
+    if not auth:
+        return False
+    ask = getattr(auth, "is_system_user_request", None)
+    if callable(ask):
+        return ask()
+    return auth.get_request_auth_value() in app.config["SYSTEM_USER_AUTH_FIELD_VALUES"]
+
+
+# Operators that apply to the document, not to one field.
+WHOLE_DOCUMENT_OPERATORS = ("$expr", "$where", "$jsonSchema", "$function")
+
+
+def _hidden_field_of(path, hidden):
+    # "a.0.b" addresses the same field as "a.b"
+    path = ".".join(p for p in path.split(".") if not p.isdigit())
+    for field in hidden:
+        if (
+            path == field
+            or path.startswith(field + ".")
+            or field.startswith(path + ".")
+        ):
+            return field
+    return None
+
+
+def hidden_field_in_filter(spec, hidden, prefix=""):
+    """Returns the first hidden field (or whole-document operator) a filter
+    reads, or None."""
+    if isinstance(spec, (list, tuple)):
+        for item in spec:
+            found = hidden_field_in_filter(item, hidden, prefix)
+            if found:
+                return found
+        return None
+    if not isinstance(spec, dict):
+        return None
+    for key, value in spec.items():
+        if not isinstance(key, str):
+            continue
+        if key in WHOLE_DOCUMENT_OPERATORS:
+            return key
+        if key.startswith("$"):
+            found = hidden_field_in_filter(value, hidden, prefix)
+        else:
+            path = prefix + key
+            found = _hidden_field_of(path, hidden) or hidden_field_in_filter(
+                value, hidden, path + "."
+            )
+        if found:
+            return found
+    return None
+
+
+def sort_fields(sort):
+    """Returns the field names of a client sort, whatever its syntax."""
+    if isinstance(sort, str):
+        return [sort.strip().lstrip("-+")]
+    if isinstance(sort, dict):
+        sort = list(sort.keys())
+    fields = []
+    if isinstance(sort, (list, tuple)):
+        for item in sort:
+            fields.extend(sort_fields(item))
+    return fields
+
+
+def hidden_field_in_sort(sort, hidden):
+    """Returns the first hidden field a sort names, or None."""
+    for field in sort_fields(sort):
+        found = _hidden_field_of(field, hidden)
+        if found:
+            return found
+    return None
+
+
+def validate_sort(sort, resource):
+    """Report a sort on a field that `allowed_filters` does not allow."""
+    allowed = config.DOMAIN[resource]["allowed_filters"]
+    if "*" in allowed:
+        return None
+    for field in sort_fields(sort):
+        key = field
+        while key and key not in allowed:
+            key = key.rpartition(".")[0]
+        if not key:
+            return "sort on '%s' not allowed" % field
+    return None
+
+
 def validate_filters(where, resource):
     """Report any filter which is not allowed by  `allowed_filters`
 

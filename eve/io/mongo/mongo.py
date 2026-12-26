@@ -32,7 +32,11 @@ from eve.io.mongo.parser import parse, ParseError
 from eve.utils import (
     config,
     debug_error_message,
+    hidden_field_in_filter,
+    hidden_field_in_sort,
+    is_system_user_request,
     validate_filters,
+    validate_sort,
     str_to_date,
     str_type,
 )
@@ -232,9 +236,21 @@ class Mongo(DataLayer):
         client_sort = self._convert_sort_request_to_dict(req)
         spec = self._convert_where_request_to_dict(resource, req)
 
-        bad_filter = validate_filters(spec, resource)
+        bad_filter = validate_filters(spec, resource) or validate_sort(
+            client_sort, resource
+        )
         if bad_filter:
             abort(400, bad_filter)
+
+        # Only a system request can filter or sort on a system-only field.
+        hidden = config.DOMAIN[resource].get("system_user_only_visible_fields")
+        if hidden and (spec or client_sort):
+            if not is_system_user_request(config.DOMAIN[resource]):
+                found = hidden_field_in_filter(spec, hidden) or hidden_field_in_sort(
+                    client_sort, hidden
+                )
+                if found:
+                    abort(400, "filter or sort on '%s' is not allowed" % found)
 
         if sub_resource_lookup:
             spec = self.combine_queries(spec, sub_resource_lookup)

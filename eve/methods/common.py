@@ -28,6 +28,7 @@ from eve.utils import (
     config,
     debug_error_message,
     document_etag,
+    is_system_user_request,
     parse_request,
 )
 from eve.versioning import get_data_version_relation_document, resolve_document_version
@@ -676,12 +677,10 @@ def build_response_document(document, resource, embedded_fields, latest_doc=None
 
 
 def resolve_system_user_only_visible_fields(resource_def, document):
-    auth = resource_def["authentication"]
-    request_auth_value = auth.get_request_auth_value()
-    system_user = request_auth_value in app.config["SYSTEM_USER_AUTH_FIELD_VALUES"]
+    fields = resource_def.get("system_user_only_visible_fields")
 
-    if not system_user:
-        for field in resource_def.get("system_user_only_visible_fields", []):
+    if fields and not is_system_user_request(resource_def):
+        for field in fields:
             if field in document:
                 del document[field]
                 continue
@@ -706,10 +705,14 @@ def resolve_resource_projection(document, resource, req=None):
     :param req: a :class:`ParsedRequest` instance.
     """
 
+    resource_def = config.DOMAIN[resource]
+
+    # Support system user only visible fields, whatever the projection is.
+    resolve_system_user_only_visible_fields(resource_def, document)
+
     if config.BANDWIDTH_SAVER:
         return
 
-    resource_def = config.DOMAIN[resource]
     projection = resource_def["datasource"]["projection"]
     projection_enabled = resource_def["projection"]
     # Fix for #1338
@@ -724,9 +727,6 @@ def resolve_resource_projection(document, resource, req=None):
     else:
         if projection.get(auth_field):
             del projection[auth_field]
-
-    # Support system user only visible fields.
-    resolve_system_user_only_visible_fields(resource_def, document)
 
     fields = {
         field for field, value in projection.items() if value and field in document
@@ -955,6 +955,9 @@ def embedded_document(references, data_relation, field_name):
             else:
                 for embedded_doc in list_embedded_doc:
                     resolve_media_files(embedded_doc, subresource)
+                    resolve_system_user_only_visible_fields(
+                        config.DOMAIN[subresource], embedded_doc
+                    )
                 embedded_docs.extend(list_embedded_doc)
 
         # After having retrieved my data, I have to be sure that the sorting of
@@ -1242,8 +1245,8 @@ def marshal_write_response(document, resource, req=None):
                 # 'auth_field' value has not been set by the auth class.
                 pass
 
-        # Support system user only visible fields.
-        resolve_system_user_only_visible_fields(resource_def, document)
+    # Support system user only visible fields.
+    resolve_system_user_only_visible_fields(resource_def, document)
 
     return document
 

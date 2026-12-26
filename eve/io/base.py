@@ -528,6 +528,12 @@ class DataLayer(object):
                 client_projection = json.loads(req.projection)
                 if not isinstance(client_projection, dict):
                     raise Exception("The projection parameter has to be a " "dict")
+                # Only a plain include or exclude of a field is supported.
+                if not all(
+                    isinstance(value, (int, float))
+                    for value in client_projection.values()
+                ):
+                    raise Exception("The projection values have to be 0 or 1")
             except:
                 abort(
                     400,
