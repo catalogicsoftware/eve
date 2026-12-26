@@ -1,6 +1,19 @@
 # Change log
 All notable changes to this project will be documented in this file.
 
+# 2026-12-26
+### Apply "system_user_only_visible_fields" to embedded objects and queries.
+- The list of a resource is also applied to its objects when they are embedded in another resource,
+  and to the answers of POST, PUT and PATCH.
+- For a request that is not a system request, a `where` or a `sort` that uses one of these fields
+  gets 400.
+- The auth class can decide what a system request is with an `is_system_user_request()` method.
+  Without it, the test is the auth value, as before.
+- The values of a `projection` have to be 0 or 1.
+- A `sort` now obeys "allowed_filters", like a `where`.
+
+Ticket: KUBEDR-8336
+
 # WWW-Authenticate header
 
 When authentication fails, Eve sets the following header in response:
